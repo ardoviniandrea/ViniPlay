@@ -9,6 +9,7 @@ import { UIElements, guideState, appState } from './state.js';
 import { handleSearchAndFilter, scrollToChannel, openProgramDetails } from './guide.js';
 import { getVapidKey, subscribeToPush, addProgramNotification, getProgramNotifications, deleteProgramNotification, unsubscribeFromPush, clearPastNotifications } from './api.js';
 import { ICONS } from './icons.js'; // MODIFIED: Import the new icon library
+import { proxiedImageUrl } from './utils.js';
 
 let isSubscribed = false;
 
@@ -65,6 +66,18 @@ async function unsubscribeCurrentUser() {
  */
 export async function subscribeUserToPush(force = false) {
     console.log(`[NOTIF] Initiating push subscription process. Force mode: ${force}`);
+    if (window.ViniAndroid) {
+        isSubscribed = true;
+        if (typeof window.ViniAndroid.requestNotificationPermission === 'function') {
+            try { window.ViniAndroid.requestNotificationPermission(); } catch (e) {}
+        }
+        if (force) {
+            await loadAndScheduleNotifications();
+            showNotification('Native Android notifications synced!');
+        }
+        return;
+    }
+
     if (!appState.swRegistration) {
         console.warn('[NOTIF] Service worker not registered yet. Cannot subscribe.');
         return;
@@ -107,7 +120,7 @@ export async function subscribeUserToPush(force = false) {
         }
     } catch (error) {
         console.error('[NOTIF] Failed to subscribe user:', error);
-        if (Notification.permission === 'denied') {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
             showNotification('Notifications are blocked by your browser. Please enable them manually.', true, 8000);
         } else {
             showNotification('Failed to set up notifications. Check browser console.', true);
@@ -122,6 +135,14 @@ export const loadAndScheduleNotifications = async () => {
         const notifications = await getProgramNotifications();
         guideState.userNotifications = notifications;
         console.log(`[NOTIF] Loaded ${notifications.length} scheduled notifications from server.`);
+
+        if (window.ViniAndroid && typeof window.ViniAndroid.syncNotifications === 'function') {
+            try {
+                window.ViniAndroid.syncNotifications(JSON.stringify(notifications || []));
+            } catch (e) {
+                console.warn('[NOTIF] Error syncing notifications to ViniAndroid:', e);
+            }
+        }
 
         renderNotificationSettings();
         renderNotifications();
@@ -152,23 +173,27 @@ export const addOrRemoveNotification = async (programDetails) => {
             }
         );
     } else {
-        if (Notification.permission === 'denied') {
-            showNotification('Notifications are blocked. Please enable them in site settings.', true, 8000);
-            return;
-        }
-
-        if (Notification.permission !== 'granted') {
-            const permission = await Notification.requestPermission();
-            if (permission !== 'granted') {
-                showNotification('Permission denied. Cannot set alert.', true);
+        if (!window.ViniAndroid) {
+            if (Notification.permission === 'denied') {
+                showNotification('Notifications are blocked. Please enable them in site settings.', true, 8000);
                 return;
             }
-        }
 
-        await subscribeUserToPush();
-        if (!isSubscribed) {
-            showNotification('Could not subscribe to notifications. Cannot set alert.', true);
-            return;
+            if (Notification.permission !== 'granted') {
+                const permission = await Notification.requestPermission();
+                if (permission !== 'granted') {
+                    showNotification('Permission denied. Cannot set alert.', true);
+                    return;
+                }
+            }
+
+            await subscribeUserToPush();
+            if (!isSubscribed) {
+                showNotification('Could not subscribe to notifications. Cannot set alert.', true);
+                return;
+            }
+        } else {
+            await subscribeUserToPush();
         }
 
         let notificationLeadTime = parseInt(guideState.settings.notificationLeadTime, 10);
@@ -261,7 +286,7 @@ export const renderNotifications = () => {
 
         return `
             <div class="flex items-center p-4 border-b border-gray-700/50 hover:bg-gray-800 transition-colors rounded-md" data-notification-id="${notif.id}">
-                <img src="${notif.channelLogo || 'https://placehold.co/48x48/1f2937/d1d5db?text=?;&font=Inter'}" onerror="this.onerror=null; this.src='https://placehold.co/48x48/1f2937/d1d5db?text=?';" class="w-12 h-12 object-contain mr-4 flex-shrink-0 rounded-md bg-gray-700">
+                <img src="${proxiedImageUrl(notif.channelLogo) || 'https://placehold.co/48x48/1f2937/d1d5db?text=?;&font=Inter'}" onerror="this.onerror=null; this.src='https://placehold.co/48x48/1f2937/d1d5db?text=?';" class="w-12 h-12 object-contain mr-4 flex-shrink-0 rounded-md bg-gray-700">
                 <div class="flex-grow">
                     <p class="font-semibold text-white text-md">${notif.programTitle || 'Untitled Program'}</p>
                     <p class="text-gray-400 text-sm">${notif.channelName || 'Unknown Channel'} • ${formattedProgramTime}</p>
@@ -320,7 +345,7 @@ export const renderPastNotifications = () => {
 
         return `
             <div class="flex items-center p-4 border-b border-gray-700/50 hover:bg-gray-800 transition-colors rounded-md opacity-70" data-notification-id="${notif.id}">
-                <img src="${notif.channelLogo || 'https://placehold.co/48x48/1f2937/d1d5db?text=?;&font=Inter'}" onerror="this.onerror=null; this.src='https://placehold.co/48x48/1f2937/d1d5db?text=?';" class="w-12 h-12 object-contain mr-4 flex-shrink-0 rounded-md bg-gray-700">
+                <img src="${proxiedImageUrl(notif.channelLogo) || 'https://placehold.co/48x48/1f2937/d1d5db?text=?;&font=Inter'}" onerror="this.onerror=null; this.src='https://placehold.co/48x48/1f2937/d1d5db?text=?';" class="w-12 h-12 object-contain mr-4 flex-shrink-0 rounded-md bg-gray-700">
                 <div class="flex-grow">
                     <p class="font-semibold text-white text-md">${notif.programTitle || 'Untitled Program'}</p>
                     <p class="text-gray-400 text-sm">${notif.channelName || 'Unknown Channel'} • ${formattedProgramTime}</p>
